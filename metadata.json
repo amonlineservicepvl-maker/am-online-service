@@ -1,0 +1,6 @@
+{
+  "name": "AM Designs & Online Service Centre",
+  "description": "Graphic design studio, wedding invitations, flex banners, visiting cards, and online digital & government application services in Punalvasal, Thanjavur.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

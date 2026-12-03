@@ -1,0 +1,419 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && (
+          request.auth.token.email_verified == true
+          || (
+            request.auth.token.firebase.sign_in_provider == 'phone'
+            && request.auth.token.phone_number is string
+          )
+        );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isShopOwner() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'amonlineservicepvl@gmail.com';
+    }
+
+    // Validation Helpers
+    function isValidUserProfile(data, docId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'name', 'phone', 'village', 'role',
+          'createdAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'name', 'phone', 'village', 'role',
+          'createdAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.uid is string && data.uid == docId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() <= 160
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 15
+        && data.phone.matches('^[0-9]{10,15}$')
+        && data.village is string && data.village.size() <= 120
+        && data.role is string && data.role == 'customer'
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 40
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidServiceRequest(data, docId) {
+      return data.keys().hasAll([
+          'id', 'customerUid', 'customerName', 'customerPhone',
+          'serviceName', 'notes', 'status', 'createdAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerUid', 'customerName', 'customerPhone',
+          'serviceName', 'notes', 'status', 'createdAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId
+        && data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 15
+        && data.customerPhone.matches('^[0-9]{10,15}$')
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 140
+        && data.notes is string && data.notes.size() <= 500
+        && data.status is string && data.status in ['Pending', 'In Progress', 'Ready', 'Completed']
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidReview(data, docId) {
+      return data.keys().hasAll(['id', 'name', 'service', 'rating', 'comment', 'createdAt', 'createdAtTs'])
+        && data.keys().hasOnly(['id', 'name', 'service', 'rating', 'comment', 'createdAt', 'createdAtTs'])
+        && data.id is string && data.id == docId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data['service'] is string && data['service'].size() >= 2 && data['service'].size() <= 120
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 8 && data.comment.size() <= 1000
+        && data.createdAt is string && data.createdAt.size() >= 4 && data.createdAt.size() <= 40
+        && data.createdAtTs == request.time;
+    }
+
+    function isValidCustomerCredit(data, docId) {
+      return data.keys().hasAll([
+          'phone', 'name', 'pointsBalance', 'storeCreditBalance',
+          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'phone', 'name', 'pointsBalance', 'storeCreditBalance',
+          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs'
+        ])
+        && data.phone is string && data.phone == docId
+        && data.phone.size() >= 10 && data.phone.size() <= 15
+        && data.phone.matches('^[0-9]{10,15}$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.pointsBalance is int && data.pointsBalance >= 0 && data.pointsBalance <= 1000000
+        && data.storeCreditBalance is number
+        && data.totalBillsCount is int && data.totalBillsCount >= 0 && data.totalBillsCount <= 1000000
+        && data.totalSpent is number && data.totalSpent >= 0
+        && data.lastBillNo is string && data.lastBillNo.size() >= 1 && data.lastBillNo.size() <= 64
+        && data.lastUpdated is string && data.lastUpdated.size() >= 1 && data.lastUpdated.size() <= 64
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidBillLineItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'qty', 'rate'])
+        && item.keys().hasOnly(['id', 'name', 'qty', 'rate'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 140
+        && item.qty is int && item.qty >= 1 && item.qty <= 10000
+        && item.rate is string && item.rate.size() <= 20;
+    }
+
+    function isValidSavedBill(data, docId) {
+      return data.keys().hasAll([
+          'billNo', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
+          'paymentStatus', 'discountAmount', 'redeemCreditsInput', 'notes',
+          'items', 'itemCount', 'netPayable', 'pointsEarned', 'pointsRedeemed',
+          'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'billNo', 'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
+          'paymentStatus', 'discountAmount', 'redeemCreditsInput', 'notes',
+          'items', 'itemCount', 'netPayable', 'pointsEarned', 'pointsRedeemed',
+          'createdAtTs', 'updatedAtTs'
+        ])
+        && data.billNo is string && data.billNo == docId
+        && data.billNo.size() >= 1 && data.billNo.size() <= 64
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 64
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.customerPhone is string && data.customerPhone.size() <= 20
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.paymentMode is string && data.paymentMode.size() >= 1 && data.paymentMode.size() <= 80
+        && data.paymentStatus is string && data.paymentStatus in ['Paid', 'To Be Paid']
+        && data.discountAmount is string && data.discountAmount.size() <= 20
+        && data.redeemCreditsInput is string && data.redeemCreditsInput.size() <= 20
+        && data.notes is string && data.notes.size() <= 300
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && isValidBillLineItem(data.items[0])
+        && data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 50
+        && data.netPayable is number && data.netPayable >= 0
+        && data.pointsEarned is int && data.pointsEarned >= 0
+        && data.pointsRedeemed is int && data.pointsRedeemed >= 0
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidInventoryItem(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'type', 'quantity', 'unit', 'minThreshold',
+          'condition', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'type', 'quantity', 'unit', 'minThreshold',
+          'condition', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.type is string && data.type in ['stock', 'asset']
+        && data.quantity is int && data.quantity >= 0 && data.quantity <= 1000000
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 40
+        && data.minThreshold is int && data.minThreshold >= 0 && data.minThreshold <= 1000000
+        && data.condition is string && data.condition in ['Working', 'Needs Service', 'Standby']
+        && data.notes is string && data.notes.size() <= 240
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidNalavariyamRecord(data, docId) {
+      return data.keys().hasAll([
+          'id', 'customerName', 'mobileNo', 'boardType', 'serviceType',
+          'applicationNo', 'registrationNo', 'appliedDate', 'renewalDate',
+          'status', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerName', 'mobileNo', 'boardType', 'serviceType',
+          'applicationNo', 'registrationNo', 'appliedDate', 'renewalDate',
+          'status', 'notes', 'updatedAt', 'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.mobileNo is string && data.mobileNo.size() >= 10 && data.mobileNo.size() <= 15
+        && data.mobileNo.matches('^[0-9]{10,15}$')
+        && data.boardType is string && data.boardType.size() >= 2 && data.boardType.size() <= 80
+        && data.serviceType is string && data.serviceType.size() >= 2 && data.serviceType.size() <= 120
+        && data.applicationNo is string && data.applicationNo.size() <= 64
+        && data.registrationNo is string && data.registrationNo.size() <= 64
+        && data.appliedDate is string && data.appliedDate.size() <= 20
+        && data.renewalDate is string && data.renewalDate.size() <= 20
+        && data.status is string && data.status in ['Applied', 'Under Verification', 'Approved / Active', 'Renewal Due', 'Rejected / Hold']
+        && data.notes is string && data.notes.size() <= 300
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    function isValidServiceEnquiry(data, docId) {
+      return data.keys().hasAll([
+          'id', 'customerName', 'customerPhone', 'village',
+          'serviceCategory', 'serviceName', 'notes', 'source',
+          'loginType', 'customerUid', 'status', 'createdAt',
+          'createdAtTs', 'updatedAtTs'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerName', 'customerPhone', 'village',
+          'serviceCategory', 'serviceName', 'notes', 'source',
+          'loginType', 'customerUid', 'status', 'createdAt',
+          'createdAtTs', 'updatedAtTs'
+        ])
+        && data.id is string && data.id == docId
+        && data.id.size() >= 1 && data.id.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 10 && data.customerPhone.size() <= 15
+        && data.customerPhone.matches('^[0-9]{10,15}$')
+        && data.village is string && data.village.size() <= 120
+        && data.serviceCategory is string && data.serviceCategory.size() <= 120
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 140
+        && data.notes is string && data.notes.size() <= 500
+        && data.source is string && data.source in ['Service Counter', 'Contact Form', 'Mobile Customer Portal', 'Google Customer Portal']
+        && data.loginType is string && data.loginType in ['mobile', 'guest', 'google']
+        && data.customerUid is string && data.customerUid.size() <= 128
+        && data.status is string && data.status in ['Pending', 'In Progress', 'Ready', 'Completed']
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64
+        && data.createdAtTs is timestamp
+        && data.updatedAtTs == request.time;
+    }
+
+    // Connection health check endpoint (read-only single doc check)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Customer Accounts (PII isolated strictly to profile owner & shop owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isShopOwner());
+      allow list: if isShopOwner();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'phone', 'village', 'email', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(userId) && isShopOwner();
+    }
+
+    // Customer Service Requests (customer reads/creates own, shop owner manages status)
+    match /service_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && (isShopOwner() || (isSignedIn() && existing().customerUid == request.auth.uid));
+      allow list: if isShopOwner()
+        || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidServiceRequest(incoming(), requestId)
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(requestId)
+        && isShopOwner()
+        && isValidServiceRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(requestId)
+        && (isShopOwner() || (isSignedIn() && existing().customerUid == request.auth.uid && existing().status == 'Pending'));
+    }
+
+    // Public Customer Reviews (no PII stored)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId) && isValidReview(incoming(), reviewId);
+      allow update: if false;
+      allow delete: if isValidId(reviewId) && isShopOwner();
+    }
+
+    // Shop-Only Private Customer Credits Ledger
+    match /customer_credits/{phoneId} {
+      allow get: if isValidId(phoneId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(phoneId)
+        && isShopOwner()
+        && isValidCustomerCredit(incoming(), phoneId);
+      allow update: if isValidId(phoneId)
+        && isShopOwner()
+        && isValidCustomerCredit(incoming(), phoneId)
+        && incoming().phone == existing().phone
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'pointsBalance', 'storeCreditBalance',
+          'totalBillsCount', 'totalSpent', 'lastBillNo', 'lastUpdated', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(phoneId) && isShopOwner();
+    }
+
+    // Shop Billing Counter Invoices (shop manages all; registered customer reads only their linked bills)
+    match /bills/{billId} {
+      allow get: if isValidId(billId)
+        && (isShopOwner() || (isSignedIn() && existing().customerUid != '' && existing().customerUid == request.auth.uid));
+      allow list: if isShopOwner()
+        || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(billId)
+        && isShopOwner()
+        && isValidSavedBill(incoming(), billId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(billId)
+        && isShopOwner()
+        && isValidSavedBill(incoming(), billId)
+        && incoming().billNo == existing().billNo
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'customerUid', 'customerPhone', 'customerName', 'paymentMode',
+          'paymentStatus', 'discountAmount', 'redeemCreditsInput', 'notes',
+          'items', 'itemCount', 'netPayable', 'pointsEarned', 'pointsRedeemed',
+          'updatedAtTs'
+        ]);
+      allow delete: if isValidId(billId) && isShopOwner();
+    }
+
+    // Shop-Only Private Stocks & Equipment Assets
+    match /shop_inventory/{itemId} {
+      allow get: if isValidId(itemId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(itemId)
+        && isShopOwner()
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(itemId)
+        && isShopOwner()
+        && isValidInventoryItem(incoming(), itemId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'type', 'quantity', 'unit', 'minThreshold',
+          'condition', 'notes', 'updatedAt', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(itemId) && isShopOwner();
+    }
+
+    // Shop-Only Private Nalavariyam Customer Applications & Renewals
+    match /nalavariyam_records/{recordId} {
+      allow get: if isValidId(recordId) && isShopOwner();
+      allow list: if isShopOwner();
+      allow create: if isValidId(recordId)
+        && isShopOwner()
+        && isValidNalavariyamRecord(incoming(), recordId)
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(recordId)
+        && isShopOwner()
+        && isValidNalavariyamRecord(incoming(), recordId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerName', 'mobileNo', 'boardType', 'serviceType',
+          'applicationNo', 'registrationNo', 'appliedDate', 'renewalDate',
+          'status', 'notes', 'updatedAt', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(recordId) && isShopOwner();
+    }
+
+    // All Service Enquiries (Service Counter modals, Contact Form, Mobile-Only Customers)
+    // PII reads/lists strictly restricted to verified Shop Owner (or own authenticated UID)
+    match /service_enquiries/{enquiryId} {
+      allow get: if isValidId(enquiryId)
+        && (isShopOwner() || (isSignedIn() && existing().customerUid != '' && existing().customerUid == request.auth.uid));
+      allow list: if isShopOwner()
+        || (isSignedIn() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(enquiryId)
+        && isValidServiceEnquiry(incoming(), enquiryId)
+        && incoming().status == 'Pending'
+        && incoming().createdAtTs == request.time;
+      allow update: if isValidId(enquiryId)
+        && isShopOwner()
+        && isValidServiceEnquiry(incoming(), enquiryId)
+        && incoming().id == existing().id
+        && incoming().createdAtTs == existing().createdAtTs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'updatedAtTs'
+        ]);
+      allow delete: if isValidId(enquiryId) && isShopOwner();
+    }
+  }
+}

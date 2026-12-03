@@ -1,0 +1,595 @@
+{
+  "entities": {
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Registered customer account profile isolated per user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer"]
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "phone",
+        "village",
+        "role",
+        "createdAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Service enquiry or booking submitted by a logged-in customer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "In Progress", "Ready", "Completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "customerUid",
+        "customerName",
+        "customerPhone",
+        "serviceName",
+        "notes",
+        "status",
+        "createdAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "CustomerReview": {
+      "title": "CustomerReview",
+      "description": "Public customer star rating and review displayed on the storefront.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "service": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "service", "rating", "comment", "createdAt", "createdAtTs"]
+    },
+    "CustomerCreditRecord": {
+      "title": "CustomerCreditRecord",
+      "description": "Private shop customer loyalty credit and account balance record.",
+      "type": "object",
+      "properties": {
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "pointsBalance": {
+          "type": "integer"
+        },
+        "storeCreditBalance": {
+          "type": "number"
+        },
+        "totalBillsCount": {
+          "type": "integer"
+        },
+        "totalSpent": {
+          "type": "number"
+        },
+        "lastBillNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lastUpdated": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "phone",
+        "name",
+        "pointsBalance",
+        "storeCreditBalance",
+        "totalBillsCount",
+        "totalSpent",
+        "lastBillNo",
+        "lastUpdated",
+        "updatedAtTs"
+      ]
+    },
+    "SavedBillRecord": {
+      "title": "SavedBillRecord",
+      "description": "Private shop invoice and billing counter record, optionally linked to a customerUid.",
+      "type": "object",
+      "properties": {
+        "billNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "paymentMode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Paid", "To Be Paid"]
+        },
+        "discountAmount": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "redeemCreditsInput": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "items": {
+          "type": "array"
+        },
+        "itemCount": {
+          "type": "integer"
+        },
+        "netPayable": {
+          "type": "number"
+        },
+        "pointsEarned": {
+          "type": "integer"
+        },
+        "pointsRedeemed": {
+          "type": "integer"
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "billNo",
+        "date",
+        "customerUid",
+        "customerPhone",
+        "customerName",
+        "paymentMode",
+        "paymentStatus",
+        "discountAmount",
+        "redeemCreditsInput",
+        "notes",
+        "items",
+        "itemCount",
+        "netPayable",
+        "pointsEarned",
+        "pointsRedeemed",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "ShopInventoryItem": {
+      "title": "ShopInventoryItem",
+      "description": "Private shop stock consumable or equipment asset record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["stock", "asset"]
+        },
+        "quantity": {
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "minThreshold": {
+          "type": "integer"
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["Working", "Needs Service", "Standby"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "quantity",
+        "unit",
+        "minThreshold",
+        "condition",
+        "notes",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "NalavariyamRecord": {
+      "title": "NalavariyamRecord",
+      "description": "Private shop register tracking customer Tamil Nadu Nalavariyam applications, registration IDs, mobile numbers, and renewal dates.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "mobileNo": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "boardType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "serviceType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "applicationNo": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "registrationNo": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "appliedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "renewalDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Applied", "Under Verification", "Approved / Active", "Renewal Due", "Rejected / Hold"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "customerName",
+        "mobileNo",
+        "boardType",
+        "serviceType",
+        "applicationNo",
+        "registrationNo",
+        "appliedDate",
+        "renewalDate",
+        "status",
+        "notes",
+        "updatedAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    },
+    "ServiceEnquiry": {
+      "title": "ServiceEnquiry",
+      "description": "Service enquiry submitted from service counters, contact form, or mobile-only customer login, readable strictly by the verified shop owner (or matching authenticated UID).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]{10,15}$"
+        },
+        "village": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "serviceCategory": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source": {
+          "type": "string",
+          "enum": ["Service Counter", "Contact Form", "Mobile Customer Portal", "Google Customer Portal"]
+        },
+        "loginType": {
+          "type": "string",
+          "enum": ["mobile", "guest", "google"]
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "In Progress", "Ready", "Completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAtTs": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAtTs": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "customerName",
+        "customerPhone",
+        "village",
+        "serviceCategory",
+        "serviceName",
+        "notes",
+        "source",
+        "loginType",
+        "customerUid",
+        "status",
+        "createdAt",
+        "createdAtTs",
+        "updatedAtTs"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Registered customer profiles readable and editable by the profile owner and listed/viewed by the shop owner."
+    },
+    "/service_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ServiceRequest" },
+      "description": "Customer service requests readable by the requesting customer and shop owner, updated by shop owner."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/CustomerReview" },
+      "description": "Public customer reviews readable by anyone, creatable with valid schema, deletable only by the verified shop owner."
+    },
+    "/customer_credits/{phoneId}": {
+      "schema": { "$ref": "#/entities/CustomerCreditRecord" },
+      "description": "Shop-only private customer loyalty credit records restricted to the verified shop owner."
+    },
+    "/bills/{billId}": {
+      "schema": { "$ref": "#/entities/SavedBillRecord" },
+      "description": "Shop billing invoices manageable by shop owner and readable by the linked customerUid."
+    },
+    "/shop_inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/ShopInventoryItem" },
+      "description": "Shop-only private stocks and equipment assets register restricted to the verified shop owner."
+    },
+    "/nalavariyam_records/{recordId}": {
+      "schema": { "$ref": "#/entities/NalavariyamRecord" },
+      "description": "Shop-only private Tamil Nadu Nalavariyam customer application, registration, and renewal date tracker restricted to the verified shop owner."
+    },
+    "/service_enquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/ServiceEnquiry" },
+      "description": "Customer service enquiries from all storefront counters, contact forms, and mobile logins, visible privately to the verified shop owner."
+    }
+  }
+}
