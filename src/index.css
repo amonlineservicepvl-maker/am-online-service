@@ -23,13 +23,49 @@
   }
 
   html,
-  body {
+  body,
+  #root,
+  main,
+  #billing,
+  #staff-workspace,
+  #staff-payroll {
     background: #ffffff !important;
     color: #0f172a !important;
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  /* When printing a customer bill, hide staff & payroll sections */
+  body:not(.printing-payslip) section[data-payslip-active] {
+    display: none !important;
+  }
+
+  /* When printing a salary pay slip, hide everything except the active payslip modal */
+  body.printing-payslip header,
+  body.printing-payslip footer,
+  body.printing-payslip main > section:not([data-payslip-active="true"]) {
+    display: none !important;
+  }
+
+  #printable-payslip-modal,
+  #printable-payslip-sheet,
+  #printable-payslip-sheet * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-payslip-sheet {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
   }
 
   #printable-bill-sheet,
@@ -39,9 +75,11 @@
   }
 
   #printable-bill-sheet {
+    display: block !important;
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 auto !important;
+    overflow: visible !important;
     border: 1px solid #cbd5e1 !important;
     border-radius: 10px !important;
     box-shadow: none !important;
@@ -53,13 +91,25 @@
     page-break-inside: avoid;
   }
 
-  #printable-bill-sheet.thermal-receipt {
-    width: 76mm !important;
-    max-width: 76mm !important;
+  #printable-bill-sheet.thermal-receipt,
+  #printable-bill-sheet.thermal-receipt-80 {
+    width: 74mm !important;
+    max-width: 74mm !important;
     margin: 0 auto !important;
+    overflow: visible !important;
     border: 1px dashed #94a3b8 !important;
     border-radius: 0 !important;
     font-size: 11px !important;
+  }
+
+  #printable-bill-sheet.thermal-receipt-58 {
+    width: 52mm !important;
+    max-width: 52mm !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    border: 1px dashed #94a3b8 !important;
+    border-radius: 0 !important;
+    font-size: 9.5px !important;
   }
 }
 

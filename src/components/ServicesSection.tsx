@@ -1176,12 +1176,12 @@ export function ServicesSection({
                           type="button"
                           onClick={() => {
                             setActiveModalId(null);
-                            openLoginModal('customer');
+                            openLoginModal('login');
                           }}
                           className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-blue-200 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-blue-800 transition-colors hover:bg-blue-50 whitespace-nowrap shrink-0"
                         >
                           <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>Customer Login</span>
+                          <span>Login / Sign Up</span>
                         </button>
                       )}
                     </>

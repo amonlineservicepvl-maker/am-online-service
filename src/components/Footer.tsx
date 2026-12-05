@@ -206,18 +206,18 @@ export function Footer() {
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
                 >
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Shop Login</span>
+                  <span>Admin Portal</span>
                 </button>
               </>
             ) : (
               <>
                 <button
                   type="button"
-                  onClick={() => openLoginModal('customer')}
+                  onClick={() => openLoginModal('login')}
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-blue-300 transition-colors hover:border-slate-700 hover:text-white"
                 >
                   <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Customer Login</span>
+                  <span>Sign Up / Login</span>
                 </button>
                 <button
                   type="button"
@@ -225,7 +225,7 @@ export function Footer() {
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
                 >
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Shop Login</span>
+                  <span>Admin Portal</span>
                 </button>
               </>
             )}

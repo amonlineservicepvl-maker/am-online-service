@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Download,
   ExternalLink,
   FilePlus2,
   MessageCircle,
@@ -72,10 +73,20 @@ import {
   saveShopBillOnServer,
   saveShopCreditOnServer,
 } from '../utils/shopWorkspaceApi';
+import {
+  BILL_PAPER_SIZES,
+  buildPrintableBillHtmlDocument,
+  downloadBillPdf,
+  getPaperSizeSpec,
+  injectDynamicPrintPageStyle,
+  removeDynamicPrintPageStyle,
+  type BillPaperSizeId,
+  type BillPrintOrientation,
+  type BillPrintPayload,
+} from '../utils/billPdfGenerator';
+import { BillPrintSizeModal } from './BillPrintSizeModal';
 
 export type { BillLineItem };
-
-type PrintLayoutMode = 'a4' | 'thermal';
 
 const PAYMENT_MODES = [
   'UPI (GPay / PhonePe / Paytm)',
@@ -125,6 +136,8 @@ export function OnlineBillingPaymentsSection({
   billSectionRef,
 }: OnlineBillingPaymentsSectionProps) {
   const {
+    isAdmin,
+    isStaff,
     isFirebaseShopOwner,
     shopBearerToken,
     shopAdminUsername,
@@ -209,7 +222,11 @@ export function OnlineBillingPaymentsSection({
   const [billNumber, setBillNumber] = useState<string>(() => generateNewBillNumber());
   const [billDateTime, setBillDateTime] = useState<string>(() => getFormattedNow());
 
-  const [printMode, setPrintMode] = useState<PrintLayoutMode>('a4');
+  const [paperSize, setPaperSize] = useState<BillPaperSizeId>('a4');
+  const [printOrientation, setPrintOrientation] =
+    useState<BillPrintOrientation>('portrait');
+  const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [downloadingDirectPdf, setDownloadingDirectPdf] = useState(false);
   const [customerUid, setCustomerUid] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -225,6 +242,7 @@ export function OnlineBillingPaymentsSection({
   );
   const [customServiceName, setCustomServiceName] = useState('');
   const [billError, setBillError] = useState<string | null>(null);
+  const [printBlockedNotice, setPrintBlockedNotice] = useState(false);
   const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState<string | null>(null);
   const [savedFeedback, setSavedFeedback] = useState<{
     billNo: string;
@@ -635,7 +653,17 @@ export function OnlineBillingPaymentsSection({
     }
   };
 
+  const handleReprintSavedBill = (saved: SavedBillRecord) => {
+    handleLoadBillForEdit(saved);
+    setPrintBlockedNotice(false);
+    setPrintModalOpen(true);
+  };
+
   const handleDeleteBill = async (billNoToRemove: string) => {
+    if (!isAdmin) {
+      setBillError('Only Admin can delete saved bills.');
+      return;
+    }
     try {
       if (isFirebaseShopOwner) {
         await deleteSavedBillInFirestore(billNoToRemove);
@@ -652,6 +680,10 @@ export function OnlineBillingPaymentsSection({
   };
 
   const handleDeleteCustomerCredit = async (phoneToRemove: string) => {
+    if (!isAdmin) {
+      setBillError('Only Admin can delete customer credit records.');
+      return;
+    }
     try {
       if (isFirebaseShopOwner) {
         await deleteCustomerCreditInFirestore(phoneToRemove);
@@ -722,9 +754,118 @@ export function OnlineBillingPaymentsSection({
     }
   };
 
+  const activePaperSpec = useMemo(() => getPaperSizeSpec(paperSize), [paperSize]);
+  const isThermalLayout = activePaperSpec.category === 'thermal';
+
+  const billPrintPayload: BillPrintPayload = useMemo(
+    () => ({
+      billNumber: billNumber.trim() || 'AM-BILL',
+      billDateTime: billDateTime.trim() || getFormattedNow(),
+      customerName: customerName.trim() || 'Walk-in Customer',
+      customerPhone: normalizedCustomerPhone,
+      paymentMode,
+      paymentStatus,
+      items: billItems.map((row) => ({
+        name: row.name.trim() || 'Service',
+        qty: row.qty,
+        rate: row.rate,
+      })),
+      subtotal: billingMath.subtotal,
+      hasPricedItem: billingMath.hasPricedItem,
+      totalDiscountOnBill: billingMath.totalDiscountOnBill,
+      netPayable: billingMath.netPayable,
+      creditsEarned: billingMath.creditsEarned,
+      notes: billNotes.trim(),
+      upiId: STUDIO_UPI_ID,
+      qrImageSrc: activeBillQrSrc,
+      stampImageSrc: STUDIO_STAMP_IMAGE,
+      showQr: paymentMode.includes('UPI'),
+    }),
+    [
+      activeBillQrSrc,
+      billDateTime,
+      billItems,
+      billNotes,
+      billNumber,
+      billingMath,
+      customerName,
+      normalizedCustomerPhone,
+      paymentMode,
+      paymentStatus,
+    ]
+  );
+
+  useEffect(() => {
+    return () => {
+      removeDynamicPrintPageStyle();
+    };
+  }, []);
+
+  const handleDownloadPrintableBill = () => {
+    if (!validateBeforeSave(false)) return;
+    const html = buildPrintableBillHtmlDocument(
+      billPrintPayload,
+      paperSize,
+      printOrientation
+    );
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Invoice-${sanitizeBillDocId(billNumber || 'AM')}-${activePaperSpec.shortLabel}.html`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadDirectPdf = async () => {
+    if (!validateBeforeSave(false)) return;
+    setDownloadingDirectPdf(true);
+    try {
+      await downloadBillPdf(billPrintPayload, paperSize, printOrientation);
+    } catch {
+      setBillError(
+        'Could not build PDF right now. Try opening Print Bill to export or download HTML.'
+      );
+    } finally {
+      setDownloadingDirectPdf(false);
+    }
+  };
+
+  const handleOpenPrintModal = () => {
+    if (!validateBeforeSave(false)) return;
+    setPrintBlockedNotice(false);
+    setPrintModalOpen(true);
+  };
+
   const handlePrintBill = () => {
     if (!validateBeforeSave(false)) return;
-    window.print();
+    setPrintBlockedNotice(false);
+    injectDynamicPrintPageStyle(paperSize, printOrientation);
+
+    let dialogTriggered = false;
+    const onBeforePrint = () => {
+      dialogTriggered = true;
+    };
+    const onAfterPrint = () => {
+      window.setTimeout(() => removeDynamicPrintPageStyle(), 500);
+    };
+    window.addEventListener('beforeprint', onBeforePrint, { once: true });
+    window.addEventListener('afterprint', onAfterPrint, { once: true });
+
+    try {
+      window.print();
+    } catch {
+      dialogTriggered = false;
+    }
+
+    window.setTimeout(() => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      if (!dialogTriggered) {
+        setPrintBlockedNotice(true);
+      }
+    }, 600);
   };
 
   const whatsAppBillHref = useMemo(() => {
@@ -863,12 +1004,29 @@ export function OnlineBillingPaymentsSection({
             exact bill amount, print A4/80mm receipts, and manage Customer Credits.
           </p>
 
-          {!isFirebaseShopOwner && shopBearerToken && (
+          {isStaff && shopBearerToken ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-950">
+              <span>
+                Signed in via <strong>Staff Portal</strong> (
+                <strong>{shopAdminUsername ?? 'Staff'}</strong>). Billing, Credits,
+                Stocks &amp; Nalavariyam save to the Shop Server. Admin login is required
+                to delete saved bills or manage staff accounts.
+              </span>
+              <button
+                type="button"
+                onClick={() => openLoginModal('shop')}
+                className="inline-flex shrink-0 items-center rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                Switch to Admin
+              </button>
+            </div>
+          ) : !isFirebaseShopOwner && isAdmin && shopBearerToken ? (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs text-blue-950">
               <span>
-                Signed in as Shop Admin (<strong>{shopAdminUsername ?? 'Admin'}</strong>).
-                Bills, Credits, Stocks &amp; Nalavariyam entries save to your Shop Server.
-                Sign in with Google to also view live Cloud Customer Enquiries.
+                Signed in via <strong>Admin Portal</strong> (
+                <strong>{shopAdminUsername ?? 'Admin'}</strong>). Bills, Credits, Stocks,
+                Nalavariyam &amp; Staff Accounts save to your Shop Server. Sign in with
+                Google to also view live Cloud Customer Enquiries.
               </span>
               <button
                 type="button"
@@ -878,7 +1036,7 @@ export function OnlineBillingPaymentsSection({
                 Connect Google Sync
               </button>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Two-Column POS Desk */}
@@ -1506,44 +1664,76 @@ export function OnlineBillingPaymentsSection({
 
           {/* Right: Clean Executive Printable Invoice */}
           <div className="flex flex-col justify-between lg:col-span-6">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
-              <span className="text-xs font-semibold text-slate-600">
-                Invoice Print Format
-              </span>
+            <div className="mb-3 space-y-2 rounded-xl border border-slate-200 bg-white p-3 print:hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  PDF &amp; Print Paper Size · {activePaperSpec.label} (
+                  {activePaperSpec.dimensionsLabel})
+                </span>
+                {activePaperSpec.supportsLandscape && (
+                  <div
+                    role="group"
+                    aria-label="Paper orientation"
+                    className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+                  >
+                    {(['portrait', 'landscape'] as const).map((dir) => (
+                      <button
+                        key={dir}
+                        type="button"
+                        onClick={() => setPrintOrientation(dir)}
+                        className={`min-h-[28px] rounded-md px-2 py-0.5 text-[11px] font-semibold capitalize transition-colors whitespace-nowrap ${
+                          printOrientation === dir
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {dir}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div
                 role="group"
-                aria-label="Invoice print format"
-                className="inline-flex rounded-lg border border-slate-200 bg-white p-1"
+                aria-label="All PDF and print paper sizes"
+                className="flex flex-wrap gap-1.5"
               >
-                <button
-                  type="button"
-                  onClick={() => setPrintMode('a4')}
-                  className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                    printMode === 'a4'
-                      ? 'bg-blue-700 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  A4 Professional Invoice
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintMode('thermal')}
-                  className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-                    printMode === 'thermal'
-                      ? 'bg-blue-700 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  80mm Supermarket Slip
-                </button>
+                {BILL_PAPER_SIZES.map((size) => {
+                  const active = paperSize === size.id;
+                  return (
+                    <button
+                      key={size.id}
+                      type="button"
+                      title={`${size.label} (${size.dimensionsLabel})`}
+                      onClick={() => setPaperSize(size.id)}
+                      className={`min-h-[34px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? size.category === 'thermal'
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-blue-700 bg-blue-700 text-white'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {size.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div
               id="printable-bill-sheet"
-              className={`mx-auto w-full overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm ${
-                printMode === 'thermal' ? 'thermal-receipt max-w-sm' : ''
+              className={`mx-auto w-full overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm print:overflow-visible print:rounded-none print:shadow-none ${
+                paperSize === 'thermal-58'
+                  ? 'thermal-receipt-58 max-w-[260px]'
+                  : paperSize === 'thermal-80'
+                    ? 'thermal-receipt thermal-receipt-80 max-w-sm'
+                    : paperSize === 'a6'
+                      ? 'max-w-sm'
+                      : paperSize === 'a5'
+                        ? 'max-w-md'
+                        : ''
               }`}
             >
               {/* Top Studio Accent Strip */}
@@ -1552,7 +1742,7 @@ export function OnlineBillingPaymentsSection({
                 aria-hidden="true"
               />
 
-              {printMode === 'thermal' ? (
+              {isThermalLayout ? (
                 /* 80mm Compact Supermarket / Thermal Slip Layout */
                 <div className="p-4 text-slate-900">
                   <div className="border-b border-dashed border-slate-400 pb-3 text-center">
@@ -1696,7 +1886,7 @@ export function OnlineBillingPaymentsSection({
                       src={STUDIO_STAMP_IMAGE}
                       alt="AM Design and Online Service Center Punalvasal official stamp"
                       referrerPolicy="no-referrer"
-                      className="h-14 w-14 object-contain mix-blend-multiply"
+                      className="h-14 w-14 object-contain mix-blend-multiply print:mix-blend-normal"
                     />
                     <p className="mt-1 text-[10px] font-bold text-slate-800">
                       Thank you! Visit Again
@@ -1960,7 +2150,7 @@ export function OnlineBillingPaymentsSection({
                           src={STUDIO_STAMP_IMAGE}
                           alt="AM Design and Online Service Center Punalvasal official stamp"
                           referrerPolicy="no-referrer"
-                          className="mb-1 h-20 w-20 object-contain mix-blend-multiply"
+                          className="mb-1 h-20 w-20 object-contain mix-blend-multiply print:mix-blend-normal"
                         />
                         <div className="mb-1 w-36 border-b border-slate-300" />
                         <p className="text-[11px] font-bold text-slate-800">
@@ -1972,6 +2162,61 @@ export function OnlineBillingPaymentsSection({
                 </>
               )}
             </div>
+
+            {billError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 print:hidden"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{billError}</span>
+              </div>
+            )}
+
+            {printBlockedNotice && (
+              <div
+                role="status"
+                className="mt-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 print:hidden"
+              >
+                <p className="font-semibold">
+                  Browser print dialog was blocked in this preview or mobile view.
+                </p>
+                <p className="text-[11px] leading-relaxed text-amber-900">
+                  Use <strong>Download PDF ({activePaperSpec.shortLabel})</strong> to save
+                  the formatted PDF right away, or download the Printable HTML file.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={downloadingDirectPdf}
+                    onClick={() => void handleDownloadDirectPdf()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download PDF ({activePaperSpec.shortLabel})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPrintableBill}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download HTML Sheet</span>
+                  </button>
+                  {typeof window !== 'undefined' && window.self !== window.top && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Open Full Tab to Print</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Print, Direct UPI Pay, SMS, WhatsApp Actions (Responsive Grid on Mobile & Desktop) */}
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 print:hidden">
@@ -1991,11 +2236,25 @@ export function OnlineBillingPaymentsSection({
 
               <button
                 type="button"
-                onClick={handlePrintBill}
+                onClick={handleOpenPrintModal}
                 className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
               >
                 <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Print Bill</span>
+                <span>Print Bill (All-Size PDF)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={downloadingDirectPdf}
+                onClick={() => void handleDownloadDirectPdf()}
+                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg border border-blue-700 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-900 transition-colors hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              >
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {downloadingDirectPdf
+                    ? 'Building PDF...'
+                    : `Download PDF (${activePaperSpec.shortLabel})`}
+                </span>
               </button>
 
               {smsHref ? (
@@ -2027,7 +2286,7 @@ export function OnlineBillingPaymentsSection({
                   }
                 }}
                 className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
-                  !paymentMode.includes('UPI') ? 'sm:col-span-2' : ''
+                  paymentMode.includes('UPI') ? 'sm:col-span-2' : ''
                 }`}
               >
                 <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2084,14 +2343,16 @@ export function OnlineBillingPaymentsSection({
                         >
                           Load
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCustomerCredit(cust.phone)}
-                          aria-label={`Delete credit record for ${cust.name}`}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomerCredit(cust.phone)}
+                            aria-label={`Delete credit record for ${cust.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -2132,15 +2393,17 @@ export function OnlineBillingPaymentsSection({
                               >
                                 Load
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteCustomerCredit(cust.phone)}
-                                aria-label={`Delete credit record for ${cust.name}`}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Delete</span>
-                              </button>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCustomerCredit(cust.phone)}
+                                  aria-label={`Delete credit record for ${cust.name}`}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2192,20 +2455,30 @@ export function OnlineBillingPaymentsSection({
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
+                          onClick={() => handleReprintSavedBill(bill)}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-md bg-slate-900 px-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          <Printer className="h-3 w-3" aria-hidden="true" />
+                          <span>PDF</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleLoadBillForEdit(bill)}
                           className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-blue-200 bg-white px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                           <span>Edit</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBill(bill.billNo)}
-                          aria-label={`Delete bill ${bill.billNo}`}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBill(bill.billNo)}
+                            aria-label={`Delete bill ${bill.billNo}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -2241,7 +2514,15 @@ export function OnlineBillingPaymentsSection({
                             {bill.paymentStatus}
                           </td>
                           <td className="py-2.5 pl-2 text-right">
-                            <div className="inline-flex items-center gap-2">
+                            <div className="inline-flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => handleReprintSavedBill(bill)}
+                                className="inline-flex items-center gap-1 font-semibold text-slate-900 hover:underline"
+                              >
+                                <Printer className="h-3 w-3" aria-hidden="true" />
+                                <span>Print / PDF</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleLoadBillForEdit(bill)}
@@ -2250,14 +2531,16 @@ export function OnlineBillingPaymentsSection({
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
                                 <span>Edit</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteBill(bill.billNo)}
-                                aria-label={`Delete bill ${bill.billNo}`}
-                                className="inline-flex items-center text-slate-400 hover:text-red-700"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteBill(bill.billNo)}
+                                  aria-label={`Delete bill ${bill.billNo}`}
+                                  className="inline-flex items-center text-slate-400 hover:text-red-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2432,6 +2715,19 @@ export function OnlineBillingPaymentsSection({
           </div>
         )}
       </div>
+
+      <BillPrintSizeModal
+        open={printModalOpen}
+        payload={billPrintPayload}
+        paperSize={paperSize}
+        onChangePaperSize={setPaperSize}
+        orientation={printOrientation}
+        onChangeOrientation={setPrintOrientation}
+        onTriggerBrowserPrint={handlePrintBill}
+        onDownloadHtml={handleDownloadPrintableBill}
+        printBlockedNotice={printBlockedNotice}
+        onClose={() => setPrintModalOpen(false)}
+      />
     </section>
   );
 }

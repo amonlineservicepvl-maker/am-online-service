@@ -28,14 +28,29 @@ import {
   type CustomerProfile,
 } from '../utils/customerAccounts';
 
-export type LoginTab = 'customer' | 'shop';
+export type LoginTab = 'login' | 'signup' | 'staff' | 'shop';
+export type ShopRole = 'admin' | 'staff';
 
 export interface MobileCustomerSession {
   id: string;
+  firstName?: string;
+  lastName?: string;
   name: string;
   phone: string;
+  email?: string;
   village: string;
   createdAt: string;
+}
+
+export interface LoginWelcomeState {
+  visible: boolean;
+  name: string;
+  roleLabel: string;
+}
+
+export interface PendingResetLink {
+  token: string;
+  type: 'customer' | 'admin';
 }
 
 const MOBILE_SESSION_KEY = 'am_mobile_customer_session_v1';
@@ -81,7 +96,14 @@ function mapPhoneAuthError(error: unknown): string {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: string }).code)
       : '';
+  const message =
+    typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as { message?: string }).message)
+      : '';
 
+  if (code.includes('operation-not-allowed') && message.toLowerCase().includes('region')) {
+    return 'Phone Auth is enabled, but SMS for India (+91) is not allowed yet in Firebase Console -> Authentication -> Settings -> SMS region policy. Use Quick Mobile Login below right now.';
+  }
   if (code.includes('operation-not-allowed') || code.includes('configuration-not-found')) {
     return "Phone OTP is not enabled yet in Firebase Console for this project. Use Quick Mobile Login below right now, or enable Phone under Authentication -> Sign-in method in Firebase Console.";
   }
@@ -180,13 +202,26 @@ export type ShopAuthMode = 'env' | 'claimed' | 'setup';
 interface ShopAuthContextValue {
   user: User | null;
   authReady: boolean;
+  isAuthenticated: boolean;
   isShopOwner: boolean;
+  isAdmin: boolean;
+  isStaff: boolean;
+  shopRole: ShopRole | null;
   isFirebaseShopOwner: boolean;
   isPasswordShopOwner: boolean;
   shopBearerToken: string | null;
   shopAdminUsername: string | null;
+  shopStaffFullName: string | null;
   shopAuthSetupRequired: boolean | null;
+  staffConfigured: boolean | null;
+  shopAuthStatusLoading: boolean;
+  shopServerAvailable: boolean | null;
   shopAuthMode: ShopAuthMode | null;
+  emailDeliveryConfigured: boolean;
+  loginWelcome: LoginWelcomeState | null;
+  dismissLoginWelcome: () => void;
+  pendingResetLink: PendingResetLink | null;
+  clearPendingResetLink: () => void;
   isCustomer: boolean;
   isPhoneOtpCustomer: boolean;
   isMobileCustomer: boolean;
@@ -210,6 +245,7 @@ interface ShopAuthContextValue {
   refreshShopAuthStatus: () => Promise<void>;
   setupShopAdminCredentials: (username: string, password: string) => Promise<boolean>;
   signInWithShopCredentials: (username: string, password: string) => Promise<boolean>;
+  signInWithStaffCredentials: (username: string, password: string) => Promise<boolean>;
   signInWithGoogle: (intent: LoginTab) => Promise<void>;
   signInWithGoogleRedirect: (intent: LoginTab) => Promise<void>;
   sendCustomerPhoneOtp: (
@@ -223,6 +259,75 @@ interface ShopAuthContextValue {
     phone: string;
     village?: string;
   }) => MobileCustomerSession;
+  signUpCustomerAccount: (input: {
+    firstName: string;
+    lastName: string;
+    phone: string;
+    email: string;
+    password: string;
+  }) => Promise<{
+    ok: boolean;
+    alreadyExists?: boolean;
+    customer?: {
+      id: string;
+      firstName?: string;
+      lastName?: string;
+      name: string;
+      phone: string;
+      email?: string;
+      createdAt?: string;
+    };
+  }>;
+  loginCustomerAccount: (input: {
+    identifier: string;
+    password: string;
+  }) => Promise<boolean>;
+  requestCustomerPasswordReset: (input: {
+    email: string;
+    phone: string;
+  }) => Promise<{
+    ok: boolean;
+    delivery?: 'email' | 'preview';
+    maskedEmail?: string;
+    resetToken?: string;
+  }>;
+  requestAdminPasswordReset: (input: {
+    email: string;
+    useGoogleVerification?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    delivery?: 'email' | 'verified-google';
+    maskedEmail?: string;
+    resetToken?: string;
+    requiresGoogleVerification?: boolean;
+  }>;
+  verifyResetToken: (
+    token: string,
+    type: 'customer' | 'admin'
+  ) => Promise<{
+    valid: boolean;
+    maskedEmail?: string;
+    accountType?: 'customer' | 'admin';
+    error?: string;
+  }>;
+  completeCustomerPasswordReset: (input: {
+    token: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; phone?: string; email?: string }>;
+  completeAdminPasswordReset: (input: {
+    token: string;
+    newUsername?: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; username?: string }>;
+  changeAdminPassword: (input: {
+    currentUsername?: string;
+    currentPassword: string;
+    newUsername?: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; username?: string }>;
   signOutAccount: () => Promise<void>;
 }
 
@@ -246,15 +351,49 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
   const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
   const [shopBearerToken, setShopBearerToken] = useState<string | null>(null);
   const [shopAdminUsername, setShopAdminUsername] = useState<string | null>(null);
+  const [shopStaffFullName, setShopStaffFullName] = useState<string | null>(null);
+  const [serverShopRole, setServerShopRole] = useState<ShopRole | null>(null);
   const [shopAuthSetupRequired, setShopAuthSetupRequired] = useState<boolean | null>(null);
+  const [staffConfigured, setStaffConfigured] = useState<boolean | null>(null);
+  const [shopAuthStatusLoading, setShopAuthStatusLoading] = useState(false);
+  const [shopServerAvailable, setShopServerAvailable] = useState<boolean | null>(null);
   const [shopAuthMode, setShopAuthMode] = useState<ShopAuthMode | null>(null);
+  const [emailDeliveryConfigured, setEmailDeliveryConfigured] = useState<boolean>(false);
+  const [loginWelcome, setLoginWelcome] = useState<LoginWelcomeState | null>(null);
+  const [pendingResetLink, setPendingResetLink] = useState<PendingResetLink | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('resetToken')?.trim() ?? '';
+    const type = params.get('type') === 'admin' ? 'admin' : 'customer';
+    return token ? { token, type } : null;
+  });
   const [authError, setAuthError] = useState<string | null>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
-  const [loginModalTab, setLoginModalTab] = useState<LoginTab>('customer');
+  const [loginModalTab, setLoginModalTab] = useState<LoginTab>('login');
+
+  const dismissLoginWelcome = () => setLoginWelcome(null);
+  const clearPendingResetLink = () => {
+    setPendingResetLink(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('resetToken') || url.searchParams.has('type')) {
+        url.searchParams.delete('resetToken');
+        url.searchParams.delete('type');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    }
+  };
 
   const isFirebaseShopOwner = isShopOwnerUser(user);
   const isPasswordShopOwner = Boolean(shopBearerToken && !isFirebaseShopOwner);
-  const isShopOwner = isFirebaseShopOwner || isPasswordShopOwner;
+  const shopRole: ShopRole | null = isFirebaseShopOwner
+    ? 'admin'
+    : shopBearerToken
+      ? (serverShopRole ?? 'admin')
+      : null;
+  const isAdmin = shopRole === 'admin';
+  const isStaff = shopRole === 'staff';
+  const isShopOwner = isAdmin || isStaff;
   const isGoogleCustomer = Boolean(user && !isShopOwner && user.emailVerified);
   const isPhoneOtpCustomer = Boolean(user && !isShopOwner && Boolean(user.phoneNumber));
   const isVerifiedFirebaseCustomer = isGoogleCustomer || isPhoneOtpCustomer;
@@ -262,6 +401,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     !isShopOwner && !isVerifiedFirebaseCustomer && mobileCustomer
   );
   const isCustomer = isVerifiedFirebaseCustomer || isMobileCustomer;
+  const isAuthenticated = isShopOwner || isCustomer;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -292,7 +432,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     getRedirectResult(auth)
       .then((result) => {
         if (!active || !result?.user) return;
-        let intent: LoginTab = 'customer';
+        let intent: LoginTab = 'login';
         try {
           const saved = sessionStorage.getItem(GOOGLE_REDIRECT_INTENT_KEY);
           sessionStorage.removeItem(GOOGLE_REDIRECT_INTENT_KEY);
@@ -312,6 +452,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         }
 
         setLoginModalOpen(false);
+        setLoginWelcome({
+          visible: true,
+          name: signedInUser.displayName || signedInUser.email || 'Member',
+          roleLabel: isShopOwnerUser(signedInUser) ? 'Admin Portal' : 'Customer Portal',
+        });
         setTimeout(() => {
           const targetId = isShopOwnerUser(signedInUser) ? 'billing' : 'customer-portal';
           document.getElementById(targetId)?.scrollIntoView({
@@ -359,7 +504,7 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     return () => unsubProfile();
   }, [user, isVerifiedFirebaseCustomer]);
 
-  const openLoginModal = (tab: LoginTab = 'customer') => {
+  const openLoginModal = (tab: LoginTab = 'login') => {
     setAuthError(null);
     setPhoneOtpNeedsSetup(false);
     setGoogleSignInNeedsNewTab(false);
@@ -437,10 +582,15 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     setVerifyingOtp(true);
     setAuthError(null);
     try {
-      await otpConfirmation.confirm(cleanOtp);
+      const credential = await otpConfirmation.confirm(cleanOtp);
       setOtpConfirmation(null);
       setOtpPhonePending(null);
       setLoginModalOpen(false);
+      setLoginWelcome({
+        visible: true,
+        name: credential.user.phoneNumber || 'Customer',
+        roleLabel: 'Customer Portal',
+      });
       setTimeout(() => {
         document.getElementById('customer-portal')?.scrollIntoView({
           behavior: 'smooth',
@@ -490,6 +640,460 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     return session;
   };
 
+  const applyCustomerAccountSession = (customer: {
+    id: string;
+    firstName?: string;
+    lastName?: string;
+    name: string;
+    phone: string;
+    email?: string;
+    village?: string;
+    createdAt?: string;
+  }) => {
+    const session: MobileCustomerSession = {
+      id: customer.id || `cust-${customer.phone}`,
+      firstName: customer.firstName,
+      lastName: customer.lastName,
+      name: customer.name.trim(),
+      phone: customer.phone,
+      email: customer.email,
+      village: (customer.village ?? '').trim(),
+      createdAt: customer.createdAt || 'Today',
+    };
+    setMobileCustomer(session);
+    setAuthError(null);
+    setLoginModalOpen(false);
+    setLoginWelcome({
+      visible: true,
+      name: session.name,
+      roleLabel: 'Customer Portal',
+    });
+    try {
+      localStorage.setItem(MOBILE_SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // Ignore storage error
+    }
+    setTimeout(() => {
+      document.getElementById('customer-portal')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 150);
+  };
+
+  const signUpCustomerAccount = async (input: {
+    firstName: string;
+    lastName: string;
+    phone: string;
+    email: string;
+    password: string;
+  }): Promise<{
+    ok: boolean;
+    alreadyExists?: boolean;
+    customer?: {
+      id: string;
+      firstName?: string;
+      lastName?: string;
+      name: string;
+      phone: string;
+      email?: string;
+      createdAt?: string;
+    };
+  }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    setPhoneOtpNeedsSetup(false);
+    setGoogleSignInNeedsNewTab(false);
+    setUnauthorizedDomainHost(null);
+    try {
+      const res = await fetch('/api/customer-auth/signup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          firstName: input.firstName.trim(),
+          lastName: input.lastName.trim(),
+          phone: input.phone,
+          email: input.email.trim(),
+          password: input.password,
+        }),
+      });
+      if (!isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        setAuthError(
+          'Account signup server is offline on this host. Please sign up with Google or Mobile SMS OTP below.'
+        );
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        customer?: {
+          id: string;
+          firstName?: string;
+          lastName?: string;
+          name: string;
+          phone: string;
+          email?: string;
+          createdAt?: string;
+        };
+        error?: string;
+        alreadyExists?: boolean;
+      };
+      if (!res.ok || !data.customer) {
+        setAuthError(data.error || 'Could not create customer account.');
+        return { ok: false, alreadyExists: Boolean(data.alreadyExists) };
+      }
+      // Do NOT auto-login; return created customer so UI shows ID & Password and switches to Login
+      return { ok: true, customer: data.customer };
+    } catch {
+      setAuthError('Unable to reach the signup server. Please try again.');
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const loginCustomerAccount = async (input: {
+    identifier: string;
+    password: string;
+  }): Promise<boolean> => {
+    setSigningIn(true);
+    setAuthError(null);
+    setPhoneOtpNeedsSetup(false);
+    setGoogleSignInNeedsNewTab(false);
+    setUnauthorizedDomainHost(null);
+    try {
+      const res = await fetch('/api/customer-auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: input.identifier.trim(),
+          password: input.password,
+        }),
+      });
+      if (!isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        setAuthError(
+          'Login server is offline on this host. Please sign in with Google or Mobile SMS OTP below.'
+        );
+        return false;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        customer?: {
+          id: string;
+          firstName?: string;
+          lastName?: string;
+          name: string;
+          phone: string;
+          email?: string;
+          village?: string;
+          createdAt?: string;
+        };
+        error?: string;
+      };
+      if (!res.ok || !data.token || !data.customer) {
+        setAuthError(data.error || 'Invalid Mobile Number / Email ID or password.');
+        return false;
+      }
+      applyCustomerAccountSession(data.customer);
+      return true;
+    } catch {
+      setAuthError('Unable to reach the login server. Please try again.');
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const requestCustomerPasswordReset = async (input: {
+    email: string;
+    phone: string;
+  }): Promise<{
+    ok: boolean;
+    delivery?: 'email' | 'preview';
+    maskedEmail?: string;
+    resetToken?: string;
+  }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/customer-auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: input.email.trim(),
+          phone: input.phone.trim(),
+        }),
+      });
+      if (!isJsonResponse(res)) {
+        setAuthError('Password reset server is unavailable on this host.');
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        delivery?: 'email' | 'preview';
+        maskedEmail?: string;
+        resetToken?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Could not verify your Email ID and Mobile Number.');
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        delivery: data.delivery,
+        maskedEmail: data.maskedEmail,
+        resetToken: data.resetToken,
+      };
+    } catch {
+      setAuthError('Unable to reach the password reset server. Please try again.');
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const requestAdminPasswordReset = async (input: {
+    email: string;
+    useGoogleVerification?: boolean;
+  }): Promise<{
+    ok: boolean;
+    delivery?: 'email' | 'verified-google';
+    maskedEmail?: string;
+    resetToken?: string;
+    requiresGoogleVerification?: boolean;
+  }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    setGoogleSignInNeedsNewTab(false);
+    setUnauthorizedDomainHost(null);
+    try {
+      let firebaseIdToken = '';
+      if (input.useGoogleVerification) {
+        if (auth.currentUser && isShopOwnerUser(auth.currentUser)) {
+          firebaseIdToken = await auth.currentUser.getIdToken();
+        } else {
+          const credential = await signInWithPopup(auth, googleProvider);
+          const signedInUser = credential.user;
+          if (!isShopOwnerUser(signedInUser)) {
+            setAuthError(
+              `Signed in as ${signedInUser.email ?? 'other account'}. Please verify using ${SHOP_OWNER_EMAIL}.`
+            );
+            return { ok: false };
+          }
+          firebaseIdToken = await signedInUser.getIdToken();
+        }
+      }
+
+      const res = await fetch('/api/shop-auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: input.email.trim(),
+          ...(firebaseIdToken ? { firebaseIdToken } : {}),
+        }),
+      });
+      if (!isJsonResponse(res)) {
+        setAuthError('Admin password reset server is unavailable on this host.');
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        delivery?: 'email' | 'verified-google';
+        maskedEmail?: string;
+        resetToken?: string;
+        requiresGoogleVerification?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Unable to verify Admin Email ID.');
+        return {
+          ok: false,
+          requiresGoogleVerification: Boolean(data.requiresGoogleVerification),
+        };
+      }
+      return {
+        ok: true,
+        delivery: data.delivery,
+        maskedEmail: data.maskedEmail,
+        resetToken: data.resetToken,
+      };
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: string }).code)
+          : '';
+      if (code && !code.includes('popup-closed-by-user')) {
+        const mapped = mapGoogleAuthError(error);
+        setAuthError(mapped.message);
+        setGoogleSignInNeedsNewTab(mapped.needsNewTab);
+        setUnauthorizedDomainHost(mapped.unauthorizedHost);
+      } else {
+        setAuthError('Unable to process Admin password reset right now.');
+      }
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const verifyResetToken = async (
+    token: string,
+    type: 'customer' | 'admin'
+  ): Promise<{
+    valid: boolean;
+    maskedEmail?: string;
+    accountType?: 'customer' | 'admin';
+    error?: string;
+  }> => {
+    try {
+      const res = await fetch(
+        `/api/auth/verify-reset-token?token=${encodeURIComponent(token)}&type=${encodeURIComponent(type)}`,
+        { cache: 'no-store' }
+      );
+      if (!isJsonResponse(res)) {
+        return { valid: false, error: 'Verification service is offline.' };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        valid?: boolean;
+        maskedEmail?: string;
+        accountType?: 'customer' | 'admin';
+        error?: string;
+      };
+      return {
+        valid: Boolean(res.ok && data.valid),
+        maskedEmail: data.maskedEmail,
+        accountType: data.accountType,
+        error: data.error,
+      };
+    } catch {
+      return { valid: false, error: 'Unable to verify reset link.' };
+    }
+  };
+
+  const completeCustomerPasswordReset = async (input: {
+    token: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; phone?: string; email?: string }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/customer-auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (!isJsonResponse(res)) {
+        setAuthError('Password reset server is unavailable.');
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        phone?: string;
+        email?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Could not update password.');
+        return { ok: false };
+      }
+      return { ok: true, phone: data.phone, email: data.email };
+    } catch {
+      setAuthError('Unable to reach the server to reset password.');
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const completeAdminPasswordReset = async (input: {
+    token: string;
+    newUsername?: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; username?: string }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/shop-auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      if (!isJsonResponse(res)) {
+        setAuthError('Admin password reset server is unavailable.');
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        username?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Could not update admin password.');
+        return { ok: false };
+      }
+      await refreshShopAuthStatus();
+      return { ok: true, username: data.username };
+    } catch {
+      setAuthError('Unable to reach the server to reset admin password.');
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const changeAdminPassword = async (input: {
+    currentUsername?: string;
+    currentPassword: string;
+    newUsername?: string;
+    newPassword: string;
+    confirmPassword: string;
+  }): Promise<{ ok: boolean; username?: string }> => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (shopBearerToken) {
+        headers.Authorization = `Bearer ${shopBearerToken}`;
+      }
+      const res = await fetch('/api/shop-auth/change-password', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(input),
+      });
+      if (!isJsonResponse(res)) {
+        setAuthError('Admin password change server is unavailable.');
+        return { ok: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        username?: string;
+        token?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setAuthError(data.error || 'Could not update admin password.');
+        return { ok: false };
+      }
+      if (data.token && data.username) {
+        setShopBearerToken(data.token);
+        setShopAdminUsername(data.username);
+      }
+      await refreshShopAuthStatus();
+      return { ok: true, username: data.username };
+    } catch {
+      setAuthError('Unable to reach the server to change admin password.');
+      return { ok: false };
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
   const signInWithGoogleRedirect = async (intent: LoginTab) => {
     setSigningIn(true);
     setAuthError(null);
@@ -525,6 +1129,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       if (intent === 'shop') {
         if (isShopOwnerUser(signedInUser)) {
           setLoginModalOpen(false);
+          setLoginWelcome({
+            visible: true,
+            name: signedInUser.displayName || 'Shop Owner',
+            roleLabel: 'Admin Portal',
+          });
           setTimeout(() => {
             document.getElementById('billing')?.scrollIntoView({
               behavior: 'smooth',
@@ -538,6 +1147,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         }
       } else {
         setLoginModalOpen(false);
+        setLoginWelcome({
+          visible: true,
+          name: signedInUser.displayName || signedInUser.email || 'Member',
+          roleLabel: isShopOwnerUser(signedInUser) ? 'Admin Portal' : 'Customer Portal',
+        });
         setTimeout(() => {
           const targetId = isShopOwnerUser(signedInUser) ? 'billing' : 'customer-portal';
           document.getElementById(targetId)?.scrollIntoView({
@@ -580,31 +1194,59 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const isJsonResponse = (res: Response): boolean => {
+    const contentType = res.headers.get('content-type') ?? '';
+    return contentType.toLowerCase().includes('application/json');
+  };
+
   const refreshShopAuthStatus = async () => {
+    setShopAuthStatusLoading(true);
     try {
-      const res = await fetch('/api/shop-auth/status');
-      if (!res.ok) return;
+      const res = await fetch('/api/shop-auth/status', { cache: 'no-store' });
+      if (!res.ok || !isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        return;
+      }
       const data = (await res.json()) as {
         setupRequired?: boolean;
         mode?: ShopAuthMode;
+        staffConfigured?: boolean;
+        emailDeliveryConfigured?: boolean;
       };
+      setShopServerAvailable(true);
       setShopAuthSetupRequired(Boolean(data.setupRequired));
+      setStaffConfigured(
+        typeof data.staffConfigured === 'boolean' ? data.staffConfigured : null
+      );
       setShopAuthMode(data.mode ?? null);
+      setEmailDeliveryConfigured(Boolean(data.emailDeliveryConfigured));
     } catch {
-      // Keep previous status if offline
+      setShopServerAvailable(false);
+    } finally {
+      setShopAuthStatusLoading(false);
     }
   };
 
   useEffect(() => {
-    if (loginModalOpen && loginModalTab === 'shop') {
+    if (!isAuthenticated || (loginModalOpen && (loginModalTab === 'shop' || loginModalTab === 'staff'))) {
       void refreshShopAuthStatus();
     }
-  }, [loginModalOpen, loginModalTab]);
+  }, [isAuthenticated, loginModalOpen, loginModalTab]);
 
-  const completePasswordShopLogin = (token: string, username: string) => {
+  const completePasswordShopLogin = (
+    token: string,
+    username: string,
+    role: ShopRole,
+    fullName?: string
+  ) => {
     setShopBearerToken(token);
     setShopAdminUsername(username);
-    setShopAuthSetupRequired(false);
+    setShopStaffFullName(fullName || username);
+    setServerShopRole(role);
+    if (role === 'admin') {
+      setShopAuthSetupRequired(false);
+    }
+    setShopServerAvailable(true);
     setMobileCustomer(null);
     setOtpConfirmation(null);
     setOtpPhonePending(null);
@@ -614,6 +1256,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       // Ignore storage error
     }
     setLoginModalOpen(false);
+    setLoginWelcome({
+      visible: true,
+      name: fullName || username,
+      roleLabel: role === 'admin' ? 'Admin Portal' : 'Staff Counter Portal',
+    });
     setTimeout(() => {
       document.getElementById('billing')?.scrollIntoView({
         behavior: 'smooth',
@@ -637,9 +1284,18 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
       });
+      if (!isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        setAuthError(
+          'Shop login server (/api/shop-auth) is not running on this published host. Deploy with full-stack Node hosting (npm start) or use Google Owner Sign-In below.'
+        );
+        return false;
+      }
+      setShopServerAvailable(true);
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         username?: string;
+        role?: ShopRole;
         error?: string;
       };
       if (!res.ok || !data.token) {
@@ -647,10 +1303,15 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         await refreshShopAuthStatus();
         return false;
       }
-      completePasswordShopLogin(data.token, data.username || username.trim());
+      completePasswordShopLogin(
+        data.token,
+        data.username || username.trim(),
+        data.role === 'staff' ? 'staff' : 'admin'
+      );
       return true;
     } catch {
-      setAuthError('Unable to reach the shop server. Please try again.');
+      setShopServerAvailable(false);
+      setAuthError('Unable to reach the shop login server. Please try again.');
       return false;
     } finally {
       setSigningIn(false);
@@ -672,9 +1333,18 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
       });
+      if (!isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        setAuthError(
+          'Shop login server (/api/shop-auth) is not active on this published URL. Deploy with full-stack Node hosting (npm start) or use Google Owner Sign-In below.'
+        );
+        return false;
+      }
+      setShopServerAvailable(true);
       const data = (await res.json().catch(() => ({}))) as {
         token?: string;
         username?: string;
+        role?: ShopRole;
         error?: string;
         setupRequired?: boolean;
       };
@@ -682,13 +1352,72 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
         setShopAuthSetupRequired(true);
       }
       if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Incorrect shop username or password.');
+        setAuthError(data.error || 'Incorrect admin username or password.');
         return false;
       }
-      completePasswordShopLogin(data.token, data.username || username.trim());
+      completePasswordShopLogin(
+        data.token,
+        data.username || username.trim(),
+        data.role === 'staff' ? 'staff' : 'admin'
+      );
       return true;
     } catch {
-      setAuthError('Unable to reach the shop server. Please try again.');
+      setShopServerAvailable(false);
+      setAuthError('Unable to reach the shop login server. Please try again.');
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const signInWithStaffCredentials = async (
+    username: string,
+    password: string
+  ): Promise<boolean> => {
+    setSigningIn(true);
+    setAuthError(null);
+    setPhoneOtpNeedsSetup(false);
+    setGoogleSignInNeedsNewTab(false);
+    setUnauthorizedDomainHost(null);
+    try {
+      const res = await fetch('/api/shop-auth/staff-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password }),
+      });
+      if (!isJsonResponse(res)) {
+        setShopServerAvailable(false);
+        setAuthError(
+          'Staff login server (/api/shop-auth/staff-login) is not active on this published URL. Deploy with full-stack Node hosting (npm start).'
+        );
+        return false;
+      }
+      setShopServerAvailable(true);
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        username?: string;
+        fullName?: string;
+        role?: ShopRole;
+        error?: string;
+        staffSetupRequired?: boolean;
+      };
+      if (data.staffSetupRequired) {
+        setStaffConfigured(false);
+      }
+      if (!res.ok || !data.token) {
+        setAuthError(data.error || 'Incorrect staff username or password.');
+        return false;
+      }
+      completePasswordShopLogin(
+        data.token,
+        data.username || username.trim(),
+        'staff',
+        data.fullName || data.username || username.trim()
+      );
+      return true;
+    } catch {
+      setShopServerAvailable(false);
+      setAuthError('Unable to reach the staff login server. Please try again.');
       return false;
     } finally {
       setSigningIn(false);
@@ -697,8 +1426,11 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
 
   const signOutAccount = async () => {
     setAuthError(null);
+    setLoginWelcome(null);
     setShopBearerToken(null);
     setShopAdminUsername(null);
+    setShopStaffFullName(null);
+    setServerShopRole(null);
     setMobileCustomer(null);
     setOtpConfirmation(null);
     setOtpPhonePending(null);
@@ -721,13 +1453,26 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       authReady,
+      isAuthenticated,
       isShopOwner,
+      isAdmin,
+      isStaff,
+      shopRole,
       isFirebaseShopOwner,
       isPasswordShopOwner,
       shopBearerToken,
       shopAdminUsername,
+      shopStaffFullName,
       shopAuthSetupRequired,
+      staffConfigured,
+      shopAuthStatusLoading,
+      shopServerAvailable,
       shopAuthMode,
+      emailDeliveryConfigured,
+      loginWelcome,
+      dismissLoginWelcome,
+      pendingResetLink,
+      clearPendingResetLink,
       isCustomer,
       isPhoneOtpCustomer,
       isMobileCustomer,
@@ -756,24 +1501,44 @@ export function ShopAuthProvider({ children }: { children: ReactNode }) {
       refreshShopAuthStatus,
       setupShopAdminCredentials,
       signInWithShopCredentials,
+      signInWithStaffCredentials,
       signInWithGoogle,
       signInWithGoogleRedirect,
       sendCustomerPhoneOtp,
       verifyCustomerPhoneOtp,
       resetCustomerOtpFlow,
       signInWithMobileCustomer,
+      signUpCustomerAccount,
+      loginCustomerAccount,
+      requestCustomerPasswordReset,
+      requestAdminPasswordReset,
+      verifyResetToken,
+      completeCustomerPasswordReset,
+      completeAdminPasswordReset,
+      changeAdminPassword,
       signOutAccount,
     }),
     [
       user,
       authReady,
+      isAuthenticated,
       isShopOwner,
+      isAdmin,
+      isStaff,
+      shopRole,
       isFirebaseShopOwner,
       isPasswordShopOwner,
       shopBearerToken,
       shopAdminUsername,
+      shopStaffFullName,
       shopAuthSetupRequired,
+      staffConfigured,
+      shopAuthStatusLoading,
+      shopServerAvailable,
       shopAuthMode,
+      emailDeliveryConfigured,
+      loginWelcome,
+      pendingResetLink,
       isCustomer,
       isPhoneOtpCustomer,
       isMobileCustomer,
